@@ -174,6 +174,12 @@
   .vbtns .btn{flex:none}
   .list .s.wrap{white-space:normal}
   .nm{font-family:var(--mono);font-weight:700;letter-spacing:.02em;white-space:pre}
+  .sync-btn{margin-left:auto;width:44px;height:44px;flex:none;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:12px;display:grid;place-items:center;cursor:pointer;position:relative}
+  .sync-btn svg{width:22px;height:22px}
+  .sync-btn i{position:absolute;right:7px;bottom:7px;width:9px;height:9px;border-radius:50%;background:var(--muted);border:2px solid var(--card)}
+  .sync-btn.ok i{background:var(--ok)} .sync-btn.run i{background:var(--accent);animation:pisca 1s infinite} .sync-btn.err i{background:var(--warn)}
+  .sync-btn.off{display:none}
+  @keyframes pisca{50%{opacity:.3}}
 </style>
 </head>
 <body>
@@ -184,13 +190,14 @@
     </button>
     <h1 id="title">Estoque</h1>
     <div class="menu-bg" id="menuBg"></div>
+    <button class="sync-btn off" id="syncBtn" aria-label="Sincronizar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 9.5H7z"/></svg><i></i></button>
     <nav class="menu" id="menu">
       <button class="tab" data-tab="estoque"><span class="ic">▤</span><span><b>Estoque</b><small>Diâmetro, agulhas e tipo · ex.: 10 07 RL</small></span></button>
       <button class="tab" data-tab="saida"><span class="ic">−</span><span><b>Saída · uso</b><small>Cartuchos usados em uma sessão</small></span></button>
       <button class="tab" data-tab="entrada"><span class="ic">+</span><span><b>Entrada</b><small>Compra ou reposição</small></span></button>
       <button class="tab" data-tab="historico"><span class="ic">◷</span><span><b>Histórico</b><small>O que foi usado, quando e em quem</small></span></button>
       <div class="sep"></div>
-      <button class="tab" data-tab="ajustes"><span class="ic">⚙</span><span><b>Ajustes</b><small>Marcas, backup e exportação</small></span></button>
+      <button class="tab" data-tab="ajustes"><span class="ic">⚙</span><span><b>Ajustes</b><small>Marcas, sincronização e backup</small></span></button>
     </nav>
   </header>
 
@@ -237,9 +244,49 @@ function padrao(){return{v:1,marcas:[],carts:[],movs:[]}}
 let S;try{S=JSON.parse(localStorage.getItem(KEY))||padrao()}catch(e){S=padrao()}
 S=Object.assign(padrao(),S);
 // versões antigas guardavam milímetros (0,25/0,30/0,35) — converte para diâmetro
-function migrar(){S.carts.forEach(c=>{if(c.diam==null){c.diam=({'0,25':'08','0,30':'10','0,35':'12'})[c.mm]||'10';delete c.mm}})}
+function migrar(){S=Object.assign(padrao(),S);if(!S.atualizado&&(S.carts.length||S.movs.length))S.atualizado=1;S.carts.forEach(c=>{if(c.diam==null){c.diam=({'0,25':'08','0,30':'10','0,35':'12'})[c.mm]||'10';delete c.mm}})}
 migrar();
-function salvar(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Não foi possível salvar')}}
+function salvar(){S.atualizado=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Não foi possível salvar')}if(Sync.ativo()){SY.rev=(SY.rev||0)+1;salvarSY();Sync.agendar()}}
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+
+/* ---------- sincronização com repositório privado do GitHub ---------- */
+const SYNC_KEY='ms-sync',ARQ='malustock.json';
+// rev = alterações locais; revSync = alterações já enviadas; sha = versão da nuvem na última sincronização
+let SY={repo:'',token:'',rev:0,revSync:0,sha:null,ult:0};try{Object.assign(SY,JSON.parse(localStorage.getItem(SYNC_KEY))||{})}catch(e){}
+const salvarSY=()=>{try{localStorage.setItem(SYNC_KEY,JSON.stringify(SY))}catch(e){}};
+const b64enc=t=>btoa(unescape(encodeURIComponent(t))),b64dec=b=>decodeURIComponent(escape(atob(b.replace(/\s/g,''))));
+const Sync={rodando:false,de_novo:false,t:null,estado:'',erro:'',
+  ativo:()=>!!(SY.repo&&SY.token),
+  url:()=>`https://api.github.com/repos/${SY.repo}/contents/${ARQ}`,
+  hdr:()=>({Authorization:'Bearer '+SY.token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}),
+  marcar(e,msg){Sync.estado=e;Sync.erro=msg||'';const b=$('syncBtn');if(b){b.className='sync-btn '+(Sync.ativo()?e:'off');b.title=msg||''}if(UI.tab==='ajustes'&&!document.querySelector('#ajustes input:focus'))render()},
+  async baixar(){const r=await fetch(Sync.url()+'?t='+Date.now(),{headers:Sync.hdr(),cache:'no-store'});if(r.status===404)return null;if(!r.ok)throw r.status;const j=await r.json();return{sha:j.sha,dados:JSON.parse(b64dec(j.content))}},
+  async subir(){const rev=SY.rev||0;if(!S.atualizado)S.atualizado=Date.now();
+    const r=await fetch(Sync.url(),{method:'PUT',headers:Sync.hdr(),body:JSON.stringify({message:'Atualização '+new Date().toLocaleString('pt-BR'),content:b64enc(JSON.stringify(S)),...(SY.sha?{sha:SY.sha}:{})})});
+    if(!r.ok)throw r.status;const j=await r.json();SY.sha=j.content.sha;SY.revSync=rev;salvarSY();if((SY.rev||0)>rev)Sync.de_novo=true},
+  aplicar(d,sha){S=d;migrar();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}SY.sha=sha;SY.revSync=SY.rev||0;salvarSY();render()},
+  agendar(){if(!Sync.ativo())return;clearTimeout(Sync.t);Sync.t=setTimeout(()=>Sync.sincronizar(),1500)},
+  async sincronizar(){if(!Sync.ativo())return;if(Sync.rodando){Sync.de_novo=true;return}
+    if(!navigator.onLine){Sync.marcar('err','Sem internet — sincroniza quando voltar');return}
+    Sync.rodando=true;Sync.marcar('run');
+    try{const rem=await Sync.baixar(),sujo=(SY.rev||0)>(SY.revSync||0);
+      if(!rem){SY.sha=null;await Sync.subir()}
+      else{const mudou=rem.sha!==SY.sha;
+        if(mudou&&sujo){Sync.rodando=false;return Sync.conflito(rem.dados,rem.sha)}
+        if(mudou)Sync.aplicar(rem.dados,rem.sha);else if(sujo)await Sync.subir()}
+      SY.ult=Date.now();salvarSY();Sync.marcar('ok','Sincronizado '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))}
+    catch(e){const m=e===401||e===403?'Chave do GitHub inválida ou expirada':e===404?'Repositório não encontrado':e===409||e===422?'Mudou em outro aparelho, tentando de novo':'Falha ao sincronizar ('+e+')';
+      Sync.marcar('err',m);if(e===409||e===422)Sync.de_novo=true;else if(e===401||e===403||e===404)toast(m)}
+    finally{Sync.rodando=false;if(Sync.de_novo){Sync.de_novo=false;Sync.agendar()}}},
+  conflito(rem,sha){const h=t=>t>1?new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'antes da sincronização';
+    const nl=r=>`${r.carts.length} cartuchos, ${r.movs.length} registros`;
+    const d=document.createElement('div');d.className='dlg';d.innerHTML=`<div class="box"><p>Os dados mudaram neste aparelho e no outro desde a última sincronização. Qual versão manter?</p>
+      <div class="btns" style="flex-direction:column"><button class="btn" data-l>Deste aparelho<br><small style="font-weight:400">${h(S.atualizado)} · ${nl(S)}</small></button><button class="btn ghost" data-r>Da nuvem (outro aparelho)<br><small style="font-weight:400">${h(rem.atualizado)} · ${nl(Object.assign(padrao(),rem))}</small></button></div>
+      <div class="hint">A versão descartada some. Se estiver em dúvida, faça um backup antes.</div></div>`;
+    d.querySelector('[data-l]').onclick=async()=>{d.remove();SY.sha=sha;Sync.rodando=true;Sync.marcar('run');try{await Sync.subir();SY.ult=Date.now();salvarSY();Sync.marcar('ok','Sincronizado')}catch(e){Sync.marcar('err','Falha ao sincronizar ('+e+')')}Sync.rodando=false};
+    d.querySelector('[data-r]').onclick=()=>{d.remove();Sync.aplicar(rem,sha);Sync.marcar('ok','Sincronizado')};
+    Sync.marcar('err','Escolha qual versão manter');document.body.appendChild(d)}
+};
 
 const UI={tab:'estoque',mes:hoje().slice(0,7),edit:{cart:null,mov:null},cartForm:false,
   busca:'',marca:'',baixa:false,mbusca:'',hfiltro:'tudo',hbusca:'',
@@ -385,11 +432,24 @@ function vHistorico(){
 }
 
 /* ---------- AJUSTES ---------- */
+function cardSync(){
+  if(!Sync.ativo())return `<div class="card"><h2>Sincronizar celular e computador</h2><div class="grid">
+    <div class="full"><label>Repositório privado</label><div class="field"><input id="syr" value="${esc(SY.repo||'PeterOPanda/MaluStockDados')}" autocapitalize="off" autocorrect="off" spellcheck="false"></div></div>
+    <div class="full"><label>Chave de acesso do GitHub (token)</label><div class="field"><input id="syt" type="password" placeholder="github_pat_…" autocapitalize="off" autocorrect="off" spellcheck="false"></div></div></div>
+    <div class="hint">Faça isso em cada aparelho, com o mesmo repositório e a mesma chave. A chave fica só neste aparelho.</div>
+    <div class="btns"><button class="btn" onclick="A.conectarSync()">Conectar</button></div></div>`;
+  const ult=SY.ult?new Date(SY.ult).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+  return `<div class="card"><h2>Sincronização <span class="pill ${Sync.estado==='err'?'warn':'ok'}">${Sync.estado==='run'?'sincronizando…':Sync.estado==='err'?'atenção':'ligada'}</span></h2>
+    <div class="hint" style="margin:0">Repositório <b>${esc(SY.repo)}</b> · última sincronização ${ult}${Sync.erro&&Sync.estado==='err'?`<br><span style="color:var(--warn)">${esc(Sync.erro)}</span>`:''}</div>
+    <div class="hint">Sincroniza sozinho ao abrir o app e alguns segundos depois de cada lançamento.</div>
+    <div class="btns"><button class="btn del" style="flex:none" onclick="A.desconectarSync()">Desconectar</button><button class="btn" onclick="Sync.sincronizar()">Sincronizar agora</button></div></div>`;
+}
 function vAjustes(){
   const arq=S.carts.filter(c=>c.arq).sort(ordem);
   return `<div class="card"><h2>Marcas <small>· toque para renomear ou excluir</small></h2><div class="tags">${S.marcas.map((m,i)=>`<button onclick="A.editMarca(${i})">${esc(m)}</button>`).join('')}<button class="add" onclick="A.addMarca()">＋ Nova</button></div></div>
   ${arq.length?`<div class="card"><h2>Cartuchos excluídos <small>· continuam no histórico</small></h2><ul class="list" style="margin:0">${arq.map(c=>`<li><div class="g"><div class="t">${esc(nomeCart(c))}</div></div><button class="linkbtn" onclick="A.restaurarCart('${c.id}')">restaurar</button></li>`).join('')}</ul></div>`:''}
-  <div class="card"><h2>Backup</h2><div class="hint" style="margin:0 0 4px">Os dados ficam guardados só neste iPhone. Faça backup de vez em quando e salve no iCloud Drive.</div>
+  ${cardSync()}
+  <div class="card"><h2>Backup</h2><div class="hint" style="margin:0 0 4px">${Sync.ativo()?'Com a sincronização ligada, os dados também ficam no seu GitHub. O backup em arquivo é uma cópia extra.':'Os dados ficam guardados só neste aparelho. Faça backup de vez em quando e salve no iCloud Drive.'}</div>
     <div class="btns"><button class="btn" onclick="A.backup()">Fazer backup</button><button class="btn ghost" onclick="$('imp').click()">Restaurar</button></div>
     <input type="file" id="imp" accept=".json,application/json" style="display:none" onchange="A.restaurar(this)">
     <div class="btns" style="margin-top:8px"><button class="btn ghost" onclick="A.csv('estoque')">Estoque (.csv)</button><button class="btn ghost" onclick="A.csv('hist')">Histórico (.csv)</button></div>
@@ -398,7 +458,9 @@ function vAjustes(){
 }
 
 /* ---------- ações ---------- */
-function baixar(nome,conteudo,tipo){const b=new Blob([conteudo],{type:tipo}),u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=nome;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(u);a.remove()},500)}
+async function baixar(nome,conteudo,tipo){const b=new Blob([conteudo],{type:tipo});
+  try{const f=new File([b],nome,{type:tipo});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}}catch(e){if(e.name==='AbortError')return}
+  const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=nome;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(u);a.remove()},500)}
 const csvCel=v=>{v=String(v??'');return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
 const A={
   ir(t){if(t==='saida'||t==='entrada')A.limparMov();UI.tab=t;UI.edit.cart=null;UI.cartForm=false;try{localStorage.setItem('ms-tab',t)}catch(e){}window.scrollTo(0,0);render()},
@@ -466,7 +528,7 @@ const A={
       d.querySelector('[data-x]')?.addEventListener('click',()=>{S.marcas.splice(i,1);salvar();d.remove();render()});
       d.querySelector('[data-s]').onclick=()=>{const v=inp.value.trim();if(!v)return;S.marcas[i]=v;S.carts.forEach(c=>{if(c.marca===ant)c.marca=v});S.marcas.sort((a,b)=>a.localeCompare(b,'pt'));salvar();d.remove();render()}})},
   // backup
-  backup(){baixar(`MaluStock-backup-${hoje()}.json`,JSON.stringify(S),'application/json');toast('Backup gerado')},
+  backup(){baixar(`MaluStock-backup-${hoje()}.json`,JSON.stringify(S),'application/json')},
   restaurar(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d||!Array.isArray(d.carts)||!Array.isArray(d.movs))throw 0;
       confirmar('Substituir os dados atuais pelo backup?',()=>{S=Object.assign(padrao(),d);migrar();salvar();render();toast('Backup restaurado')},'Restaurar','var(--accent)')}catch(e){toast('Arquivo inválido')}inp.value=''};r.readAsText(f)},
   csv(q){let linhas;
@@ -474,10 +536,19 @@ const A={
     else{linhas=[['Data','Tipo','Cliente/Fornecedor','Nomenclatura','Marca','Diâmetro','Nº agulhas','Tipo','Quantidade','Observação']];
       [...S.movs].sort((a,b)=>a.data.localeCompare(b.data)).forEach(m=>m.itens.forEach(i=>{const c=cart(i.c)||{};linhas.push([dataBR(m.data),{sai:'Saída',ent:'Entrada',aj:'Ajuste'}[m.tipo],m.cliente,c.id?nomen(c):'',c.marca,c.diam,c.agulhas!=null?pad(c.agulhas):'',c.tipo,sinal(m,i.q),m.obs])}))}
     baixar(`MaluStock-${q==='estoque'?'estoque':'historico'}-${hoje()}.csv`,'﻿'+linhas.map(l=>l.map(csvCel).join(';')).join('\r\n'),'text/csv;charset=utf-8')},
+  conectarSync(){const repo=$('syr').value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\/$/,''),tok=$('syt').value.trim();
+    if(!/^[\w.-]+\/[\w.-]+$/.test(repo))return toast('Repositório no formato usuário/nome');if(!tok)return toast('Cole a chave de acesso');
+    const temDados=!!(S.carts.length||S.movs.length);Object.assign(SY,{repo,token:tok,rev:temDados?1:0,revSync:0,sha:null,ult:0});salvarSY();Sync.marcar('run');render();Sync.sincronizar()},
+  desconectarSync(){confirmar('Desligar a sincronização neste aparelho? Os dados continuam aqui e no GitHub.',()=>{SY={repo:'',token:'',rev:0,revSync:0,sha:null,ult:0};salvarSY();Sync.marcar('');render()},'Desligar')},
   zerar(){confirmar('Apagar TODOS os cartuchos e o histórico deste aparelho? Não dá para desfazer.',()=>{S=padrao();salvar();A.limparMov();render();toast('Dados apagados')},'Apagar tudo')}
 };
 
 render();
+$('syncBtn').onclick=()=>Sync.ativo()?Sync.sincronizar():A.ir('ajustes');
+Sync.marcar(Sync.ativo()?'ok':'',SY.ult?'Última sincronização '+new Date(SY.ult).toLocaleString('pt-BR'):'');
+Sync.sincronizar();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')Sync.sincronizar();else if((SY.rev||0)>(SY.revSync||0)){clearTimeout(Sync.t);Sync.sincronizar()}});
+window.addEventListener('online',()=>Sync.sincronizar());
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>

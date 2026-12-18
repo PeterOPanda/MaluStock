@@ -289,7 +289,7 @@ const Sync={rodando:false,de_novo:false,t:null,estado:'',erro:'',
 };
 
 const UI={tab:'estoque',mes:hoje().slice(0,7),edit:{cart:null,mov:null},cartForm:false,
-  busca:'',marca:'',baixa:false,mbusca:'',hfiltro:'tudo',hbusca:'',
+  busca:'',marca:'',agulha:0,baixa:false,mbusca:'',hfiltro:'tudo',hbusca:'',
   sel:{},mdata:hoje(),mcli:'',mobs:''};
 try{const t=localStorage.getItem('ms-tab');if(t&&TITULOS[t])UI.tab=t}catch(e){}
 
@@ -351,7 +351,7 @@ function formCart(){
 }
 function listaEstoque(){
   const est=estoqueMap(),b=norm(UI.busca);
-  let cs=ativos().filter(c=>(!UI.marca||c.marca===UI.marca)&&(!UI.baixa||baixo(c,est[c.id]))&&(!b||busc(c).includes(b)||busc(c).replace(/ /g,'').includes(b.replace(/ /g,''))));
+  let cs=ativos().filter(c=>(!UI.marca||c.marca===UI.marca)&&(!UI.agulha||c.agulhas===UI.agulha)&&(!UI.baixa||baixo(c,est[c.id]))&&(!b||busc(c).includes(b)||busc(c).replace(/ /g,'').includes(b.replace(/ /g,''))));
   if(!S.carts.filter(c=>!c.arq).length)return `<ul class="list"><li class="empty">Nenhum cartucho cadastrado ainda.<br>Toque em “＋ Novo cartucho”.</li></ul>`;
   if(!cs.length)return `<ul class="list"><li class="empty">Nada encontrado.</li></ul>`;
   const grupos={};cs.forEach(c=>(grupos[c.marca]=grupos[c.marca]||[]).push(c));
@@ -363,12 +363,13 @@ function listaEstoque(){
 }
 function vEstoque(){
   const est=estoqueMap(),cs=ativos(),tot=cs.reduce((s,c)=>s+Math.max(0,est[c.id]),0),nb=cs.filter(c=>baixo(c,est[c.id])).length;
-  const marcas=[...new Set(cs.map(c=>c.marca))];
+  const marcas=[...new Set(cs.map(c=>c.marca))],agulhas=[...new Set(cs.map(c=>c.agulhas))].sort((a,b)=>a-b);
   return `${UI.cartForm||UI.edit.cart?formCart():''}
   <div class="stats three"><div class="stat"><div class="lbl">Cartuchos</div><div class="v">${tot}</div></div><div class="stat"><div class="lbl">Modelos</div><div class="v">${cs.length}</div></div><div class="stat" onclick="A.filtroBaixa()" style="cursor:pointer"><div class="lbl">Em baixa</div><div class="v" style="${nb?'color:var(--warn)':''}">${nb}</div></div></div>
   ${UI.cartForm||UI.edit.cart?'':`<button class="btn" style="width:100%;margin-bottom:14px" onclick="A.novoCart()">＋ Novo cartucho</button>`}
   ${cs.length?`<div class="field search"><span>⌕</span><input placeholder="Buscar: marca, 10 07 RL, 1007RL…" value="${esc(UI.busca)}" oninput="UI.busca=this.value;$('lst').innerHTML=listaEstoque()"></div>
-  <div class="chips"><button class="${!UI.marca&&!UI.baixa?'on':''}" onclick="A.filtro('')">Todos</button>${marcas.map(m=>`<button class="${UI.marca===m?'on':''}" data-m="${esc(m)}" onclick="A.filtro(this.dataset.m)">${esc(m)}</button>`).join('')}<button class="${UI.baixa?'on':''}" onclick="A.filtroBaixa()">⚠ Em baixa</button></div>`:''}
+  <div class="chips"><button class="${!UI.marca&&!UI.baixa?'on':''}" onclick="A.filtro('')">Todos</button>${marcas.map(m=>`<button class="${UI.marca===m?'on':''}" data-m="${esc(m)}" onclick="A.filtro(this.dataset.m)">${esc(m)}</button>`).join('')}<button class="${UI.baixa?'on':''}" onclick="A.filtroBaixa()">⚠ Em baixa</button></div>
+  <div class="chips"><button class="${!UI.agulha?'on':''}" onclick="A.filtroAg(0)">Todas as agulhas</button>${agulhas.map(n=>`<button class="${UI.agulha===n?'on':''}" style="font-family:var(--mono);font-weight:700" onclick="A.filtroAg(${n})">${pad(n)}</button>`).join('')}</div>`:''}
   <div id="lst">${listaEstoque()}</div>`;
 }
 
@@ -388,7 +389,7 @@ function vMov(tipo){
   const sai=tipo==='sai',tot=Object.values(UI.sel).reduce((s,n)=>s+n,0),ed=UI.edit.mov;
   return `<div class="card"><h2>${sai?'Sessão':'Reposição'} <small>· ${sai?'quais cartuchos foram usados':'cartuchos que chegaram'}</small></h2><div class="grid">
     <div><label>Data</label><div class="field"><input type="date" value="${UI.mdata}" onchange="UI.mdata=this.value"></div></div>
-    <div><label>${sai?'Cliente':'Fornecedor / loja'}</label><div class="field"><input ${sai?'list="dlCli" autocomplete="off"':''} placeholder="${sai?'Nome do cliente':'Opcional'}" value="${esc(UI.mcli)}" oninput="UI.mcli=this.value"></div></div>
+    <div><label>${sai?'Cliente <span style="font-weight:400">(opcional)</span>':'Fornecedor / loja'}</label><div class="field"><input ${sai?'list="dlCli" autocomplete="off"':''} placeholder="${sai?'Opcional (ex.: contagem)':'Opcional'}" value="${esc(UI.mcli)}" oninput="UI.mcli=this.value"></div></div>
     <div class="full"><label>Observação <span style="font-weight:400">(opcional)</span></label><div class="field"><input placeholder="${sai?'Ex.: fine line no antebraço, 2ª sessão':'Ex.: pedido nº 1234'}" value="${esc(UI.mobs)}" oninput="UI.mobs=this.value"></div></div>
   </div></div>
   <div class="lhead"><span>Toque em ＋ nos cartuchos ${sai?'usados':'que chegaram'}</span></div>
@@ -410,7 +411,7 @@ function vHistorico(){
   let ms=S.movs.filter(m=>b?true:m.data.slice(0,7)===UI.mes);
   const doMes=S.movs.filter(m=>m.data.slice(0,7)===UI.mes);
   const sais=doMes.filter(m=>m.tipo==='sai'),usados=sais.reduce((s,m)=>s+totalItens(m),0),ents=doMes.filter(m=>m.tipo==='ent').reduce((s,m)=>s+totalItens(m),0);
-  const ncli=new Set(sais.map(m=>norm(m.cliente))).size;
+  const ncli=new Set(sais.filter(m=>m.cliente).map(m=>norm(m.cliente))).size;
   if(UI.hfiltro!=='tudo')ms=ms.filter(m=>UI.hfiltro==='sai'?m.tipo==='sai':m.tipo!=='sai');
   if(b)ms=ms.filter(m=>norm(m.cliente+' '+m.obs+' '+m.itens.map(i=>nomeCart(cart(i.c))).join(' ')).includes(b));
   ms.sort((x,y)=>y.data.localeCompare(x.data)||(y.criado||0)-(x.criado||0));
@@ -489,6 +490,7 @@ const A={
   restaurarCart(id){cart(id).arq=false;salvar();render();toast('Restaurado')},
   filtro(m){UI.marca=m;UI.baixa=false;render()},
   filtroBaixa(){UI.baixa=!UI.baixa;UI.marca='';render()},
+  filtroAg(n){UI.agulha=UI.agulha===n?0:n;render()},
   acoes(id){const c=cart(id),q=estoqueMap()[id];
     dialogo(`<h3 class="nm">${nomen(c)}</h3><div class="sub">${esc(c.marca)}${c.cod?' · '+esc(c.cod):''} · <b>${q}</b> em estoque</div>
       <div class="vbtns"><button class="btn" data-a="sai">− Registrar uso (saída)</button><button class="btn ghost" data-a="ent">＋ Registrar entrada</button><button class="btn ghost" data-a="hist">Ver onde foi usado</button><button class="btn ghost" data-a="ed">Editar / ajustar quantidade</button></div>`,d=>{
@@ -506,7 +508,7 @@ const A={
     $('bsalvar').textContent=rotSalvar(tipo,Object.values(UI.sel).reduce((s,x)=>s+x,0))},
   salvarMov(tipo){const itens=Object.entries(UI.sel).filter(([,q])=>q>0).map(([c,q])=>({c,q}));
     if(!itens.length)return toast('Toque em ＋ nos cartuchos');
-    const cli=UI.mcli.trim();if(tipo==='sai'&&!cli)return toast('Informe o cliente');
+    const cli=UI.mcli.trim();
     const fim=()=>{const id=UI.edit.mov,o={tipo,data:UI.mdata||hoje(),cliente:cli,obs:UI.mobs.trim(),itens};
       if(id)Object.assign(S.movs.find(m=>m.id===id),o);else S.movs.push({id:uid(),criado:Date.now(),...o});
       salvar();A.limparMov();

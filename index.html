@@ -222,7 +222,7 @@ const MESES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agos
 const DIAS=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 const TITULOS={estoque:'Estoque',saida:'Saída · uso',entrada:'Entrada',historico:'Histórico',ajustes:'Ajustes'};
 const TIPOS=[['RL','Round Liner'],['RS','Round Shader'],['M1','Magnum'],['RM','Curved Magnum'],['F','Flat'],['','Sem tipo']];
-const DIAMS=['08','10','12'];
+const DIAMS=['04','08','10','12'];
 
 /* ---------- utilidades ---------- */
 const $=id=>document.getElementById(id);
@@ -238,7 +238,7 @@ const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(
 const inteiro=s=>{const n=parseInt(String(s||'').replace(/\D/g,''),10);return isFinite(n)?n:null};
 
 /* ---------- dados ---------- */
-// carts: {id, marca, diam, agulhas, tipo, cod, min, arq}  (diam: 08, 10 ou 12)
+// carts: {id, marca, diam, agulhas, tipo, cod, min, arq}  (diam: 04, 08, 10 ou 12)
 // movs:  {id, tipo:'sai'|'ent'|'aj', data, cliente, obs, itens:[{c,q}]}  (aj: q com sinal)
 function padrao(){return{v:1,marcas:[],carts:[],movs:[]}}
 let S;try{S=JSON.parse(localStorage.getItem(KEY))||padrao()}catch(e){S=padrao()}

@@ -551,7 +551,12 @@ Sync.marcar(Sync.ativo()?'ok':'',SY.ult?'Última sincronização '+new Date(SY.u
 Sync.sincronizar();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')Sync.sincronizar();else if((SY.rev||0)>(SY.revSync||0)){clearTimeout(Sync.t);Sync.sincronizar()}});
 window.addEventListener('online',()=>Sync.sincronizar());
-if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
+  // Procura versão nova ao abrir e ao voltar pro app; quando instala, recarrega sozinho.
+  const tinhaSW=!!navigator.serviceWorker.controller;let recarregou=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(tinhaSW&&!recarregou){recarregou=true;location.reload()}});
+  navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>{reg.update();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reg.update().catch(()=>{})})}).catch(()=>{});
+}
 </script>
 </body>
 </html>
